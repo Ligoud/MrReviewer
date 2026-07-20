@@ -1,0 +1,16 @@
+{
+  "name": "mr-reviewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, AI-assisted GitLab merge request review feed",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  }
+}
+

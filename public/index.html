@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>MR Reviewer</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MR Reviewer">
+      <span class="brand-mark">M</span>
+      <span>MR <b>Reviewer</b></span>
+    </a>
+    <div class="top-actions">
+      <span id="connectionStatus" class="status-pill"><i></i> Проверка настроек</span>
+      <button id="settingsButton" class="icon-button" aria-label="Настройки" title="Настройки">⚙</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="landing" class="landing">
+      <div class="eyebrow">AI-assisted code review</div>
+      <h1>Поймите изменение,<br><span>а не просто diff.</span></h1>
+      <p class="lead">MR выстраивается как история: от входа в сценарий через бизнес-логику к интеграциям, данным и настройкам.</p>
+      <form id="loadForm" class="load-form">
+        <div class="input-wrap">
+          <span class="gitlab-glyph">◆</span>
+          <input id="mrReference" autocomplete="off" placeholder="Ссылка на MR или номер, например 482" aria-label="Ссылка или номер MR">
+          <button class="primary-button" type="submit">Открыть MR <span>→</span></button>
+        </div>
+        <div class="form-footer">
+          <span id="projectHint">Настройте GitLab перед первым запуском</span>
+          <button id="demoButton" type="button" class="text-button">Посмотреть демо</button>
+        </div>
+      </form>
+      <div class="feature-row">
+        <div><span>01</span><b>Поток логики</b><small>Файлы в порядке исполнения</small></div>
+        <div><span>02</span><b>Три проекции</b><small>Было, стало и полный diff</small></div>
+        <div><span>03</span><b>GitLab comments</b><small>Черновики до подтверждения</small></div>
+      </div>
+    </section>
+
+    <section id="loading" class="loading hidden" aria-live="polite">
+      <div class="loader-orbit"><i></i><i></i><i></i></div>
+      <h2 id="loadingTitle">Загружаем Merge Request</h2>
+      <p id="loadingText">Получаем изменения из GitLab…</p>
+    </section>
+
+    <section id="review" class="review hidden">
+      <div id="mrHeader" class="mr-header"></div>
+      <article id="summaryCard" class="summary-card"></article>
+      <div class="review-toolbar">
+        <div class="view-config">
+          <div class="view-config-title"><b>Колонки кода</b><small>Нажмите, чтобы показать или скрыть</small></div>
+          <div class="view-toggles" aria-label="Отображаемые колонки">
+            <label><input type="checkbox" data-view="before" checked><i>✓</i> Было</label>
+            <label><input type="checkbox" data-view="after" checked><i>✓</i> Стало</label>
+            <label><input type="checkbox" data-view="diff" checked><i>✓</i> Изменено</label>
+          </div>
+        </div>
+        <div class="toolbar-meta"><span class="code-actions-hint"><b>＋</b> комментарий <b>✎</b> исправление</span><span id="fileCount"></span><button id="collapseAll" class="text-button">Свернуть всё</button></div>
+      </div>
+      <div id="feed" class="feed"></div>
+    </section>
+  </main>
+
+  <aside id="draftTray" class="draft-tray hidden">
+    <div class="tray-stat"><b id="draftCount">0 комментариев</b><span>Черновики ревью</span></div>
+    <div class="tray-stat fix-stat"><b id="fixCount">0 исправлений</b><span>Для следующего коммита</span></div>
+    <button id="reviewDraftsButton" class="secondary-button">Просмотреть</button>
+    <button id="publishButton" class="primary-button">Подтвердить ревью →</button>
+    <button id="openCommitButton" class="commit-button">Собрать коммит →</button>
+  </aside>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <section id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head"><div><span class="eyebrow">Локальная конфигурация</span><h2 id="settingsTitle">Настройки</h2></div><button class="close-button" data-close>×</button></div>
+      <form id="settingsForm">
+        <div class="settings-section">
+          <h3>GitLab</h3>
+          <label>Адрес GitLab<input name="gitlabUrl" type="url" placeholder="https://gitlab.company.ru"></label>
+          <label>Проект по умолчанию<input name="gitlabProject" placeholder="group/project"></label>
+          <label>Personal Access Token<input name="gitlabToken" type="password" placeholder="Оставьте пустым, чтобы не менять"><small>Нужен scope <code>api</code>. Хранится в <code>.mr-reviewer/config.json</code> с правами 600.</small></label>
+          <label>Project rules<select name="projectRulesMode"><option value="auto">Автоматически из .cursor/rules</option><option value="off">Не использовать</option></select><small>Правила загружаются из source project на SHA текущего MR и фильтруются по glob.</small></label>
+        </div>
+        <div class="settings-section">
+          <h3>AI-анализ</h3>
+          <label>Провайдер<select name="aiProvider"><option value="cursor">Cursor Agent CLI</option><option value="openai-compatible">OpenAI-compatible API</option><option value="heuristic">Локальная сортировка без AI</option></select></label>
+          <div data-provider="cursor" class="provider-fields grid-two">
+            <label>Команда<input name="cursorCommand" placeholder="cursor-agent"></label>
+            <label>Модель (необязательно)<input name="cursorModel" placeholder="по умолчанию аккаунта"></label>
+          </div>
+          <div data-provider="openai-compatible" class="provider-fields hidden">
+            <label>Base URL<input name="openaiBaseUrl" type="url" placeholder="https://api.openai.com/v1"></label>
+            <div class="grid-two"><label>Модель<input name="openaiModel"></label><label>API key<input name="openaiApiKey" type="password" placeholder="Оставьте пустым, чтобы не менять"></label></div>
+          </div>
+        </div>
+        <div class="modal-actions"><button type="button" class="text-button" data-close>Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
+      </form>
+    </section>
+
+    <section id="draftsModal" class="modal wide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="draftsTitle">
+      <div class="modal-head"><div><span class="eyebrow">Перед отправкой</span><h2 id="draftsTitle">Черновики ревью</h2></div><button class="close-button" data-close>×</button></div>
+      <div id="draftsList" class="drafts-list"></div>
+      <label class="summary-checkbox"><input id="includeSummary" type="checkbox" checked> Добавить общее AI-резюме как комментарий</label>
+      <div class="modal-actions"><button class="text-button" data-close>Продолжить ревью</button><button id="confirmPublish" class="primary-button">Отправить в GitLab</button></div>
+    </section>
+
+    <section id="commitModal" class="modal wide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="commitTitle">
+      <div class="modal-head"><div><span class="eyebrow">Изменение source branch</span><h2 id="commitTitle">Собрать коммит</h2></div><button class="close-button" data-close>×</button></div>
+      <div id="commitBranch" class="commit-branch"></div>
+      <div id="commitFixesList" class="commit-fixes-list"></div>
+      <label class="commit-message-label">Сообщение коммита<input id="commitMessage" maxlength="500" placeholder="fix: apply review suggestions"></label>
+      <div class="commit-warning">Commit будет создан непосредственно в source branch MR через GitLab API. Перед отправкой проверьте каждое исправление.</div>
+      <div class="modal-actions"><button class="text-button" data-close>Продолжить ревью</button><button id="confirmCommit" class="commit-button">Создать и запушить коммит</button></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
