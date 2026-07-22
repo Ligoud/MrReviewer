@@ -52,8 +52,14 @@
 
     <section id="review" class="review hidden">
       <div id="mrHeader" class="mr-header"></div>
-      <article id="summaryCard" class="summary-card"></article>
-      <div class="review-toolbar">
+      <nav id="workspaceTabs" class="workspace-tabs" aria-label="Рабочие пространства ревью">
+        <button id="mainWorkspaceTab" class="workspace-tab active">Основное ревью</button>
+        <button id="improvementWorkspaceTab" class="workspace-tab hidden"><span>✦ AI-улучшение</span><i id="closeImprovementTab" title="Закрыть">×</i></button>
+        <button id="fileEditorWorkspaceTab" class="workspace-tab editor-tab hidden"><span>⌘ Редактор файла</span><i id="closeFileEditorTab" title="Закрыть">×</i></button>
+      </nav>
+      <div id="mainReviewWorkspace">
+        <article id="summaryCard" class="summary-card"></article>
+        <div class="review-toolbar">
         <div class="view-config">
           <div class="view-config-title"><b>Колонки кода</b><small>Нажмите, чтобы показать или скрыть</small></div>
           <div class="view-toggles" aria-label="Отображаемые колонки">
@@ -62,9 +68,15 @@
             <label><input type="checkbox" data-view="diff" checked><i>✓</i> Изменено</label>
           </div>
         </div>
-        <div class="toolbar-meta"><span class="code-actions-hint"><b>＋</b> комментарий <b>✎</b> исправление</span><span id="fileCount"></span><button id="collapseAll" class="text-button">Свернуть всё</button></div>
+        <div class="toolbar-meta"><button id="globalSuggestionsButton" class="ai-suggestions-button" title="Более мягкий поиск идей и улучшений, чем основное ревью">✦ Идеи AI</button><button id="openSearchButton" class="search-button">⌕ Поиск <kbd>⌘F</kbd></button><span class="code-actions-hint"><b>＋</b> комментарий <b>✎</b> редактировать код</span><span id="fileCount"></span><button id="collapseAll" class="text-button">Свернуть всё</button></div>
+        </div>
+        <div id="reviewSearch" class="review-search hidden" role="search">
+          <span>⌕</span><input id="reviewSearchInput" autocomplete="off" placeholder="Поиск по файлам, коду и AI-комментариям" aria-label="Поиск по ревью"><small id="reviewSearchCount">0 совпадений</small><button id="searchPrevious" title="Предыдущее совпадение">↑</button><button id="searchNext" title="Следующее совпадение">↓</button><button id="closeSearch" title="Закрыть поиск">×</button>
+        </div>
+        <div id="feed" class="feed"></div>
       </div>
-      <div id="feed" class="feed"></div>
+      <section id="improvementWorkspace" class="improvement-workspace hidden" aria-live="polite"></section>
+      <section id="fileEditorWorkspace" class="file-editor-workspace hidden" aria-live="polite"></section>
     </section>
   </main>
 
@@ -92,7 +104,7 @@
           <label>Провайдер<select name="aiProvider"><option value="cursor">Cursor Agent CLI</option><option value="openai-compatible">OpenAI-compatible API</option><option value="heuristic">Локальная сортировка без AI</option></select></label>
           <div data-provider="cursor" class="provider-fields grid-two">
             <label>Команда<input name="cursorCommand" placeholder="cursor-agent"></label>
-            <label>Модель (необязательно)<input name="cursorModel" placeholder="по умолчанию аккаунта"></label>
+            <label>Модель (необязательно)<input name="cursorModel" placeholder="по умолчанию аккаунта"><small>Для больших MR быстрее composer-2.5-fast. Пустое поле использует модель аккаунта по умолчанию.</small></label>
           </div>
           <div data-provider="openai-compatible" class="provider-fields hidden">
             <label>Base URL<input name="openaiBaseUrl" type="url" placeholder="https://api.openai.com/v1"></label>

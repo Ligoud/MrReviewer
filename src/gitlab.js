@@ -38,6 +38,20 @@ async function gitlabFetch(url, token, options = {}) {
   return { payload, response };
 }
 
+function fixConflict(filePath, line, message) {
+  const error = new Error(message);
+  error.code = "FIX_CONFLICT";
+  error.path = filePath;
+  error.line = Number(line) || null;
+  return error;
+}
+
+function editableRef(session) {
+  return session.mr.state === "opened"
+    ? session.mr.sourceBranch
+    : session.mr.diffRefs?.head_sha || session.mr.sourceBranch;
+}
+
 async function loadProjectRules(base, projectId, ref, changes, token) {
   const entries = [];
   let page = 1;
@@ -112,22 +126,92 @@ export async function loadMergeRequest(reference, config) {
   };
 }
 
+export async function loadReviewFileContent(session, filePath, config) {
+  if (session.demo) throw new Error("Полнофайловый редактор недоступен в демо-режиме");
+  if (!config.gitlabToken) throw new Error("Добавьте GitLab PAT в настройках");
+  const file = session.files.find((item) => !item.deleted && (item.newPath || item.path) === filePath);
+  if (!file) throw new Error(`Файл ${filePath} не входит в текущий MR или был удалён`);
+  const projectId = session.mr.sourceProjectId;
+  if (!projectId) throw new Error("GitLab не вернул source_project_id для этого MR");
+  const ref = editableRef(session);
+  const base = `${apiBase(session.connection.gitlabUrl)}/projects/${encodeURIComponent(projectId)}`;
+  const { payload } = await gitlabFetch(`${base}/repository/files/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(ref)}`, config.gitlabToken);
+  if (payload.encoding !== "base64") throw new Error(`Неизвестная кодировка файла ${filePath}`);
+  const content = Buffer.from(String(payload.content || "").replace(/\s/g, ""), "base64").toString("utf8");
+  if (content.includes("\0")) throw new Error(`Бинарный файл ${filePath} нельзя редактировать`);
+  if (Buffer.byteLength(content) > 2_000_000) throw new Error(`Файл ${filePath} слишком большой для браузерного редактора`);
+  return { path: filePath, content, ref, lastCommitId: payload.last_commit_id || "" };
+}
+
 export function applyLineFixes(content, fixes, filePath = "file") {
   const lineEnding = content.includes("\r\n") ? "\r\n" : "\n";
   const endsWithNewline = /\r?\n$/.test(content);
   const lines = content.split(/\r?\n/);
   if (endsWithNewline) lines.pop();
-  const ordered = fixes.map((fix) => ({
+  const requested = fixes.map((fix) => ({
     ...fix,
     startLine: Number(fix.startLine),
     endLine: Number(fix.endLine || fix.startLine),
     replacement: String(fix.replacement ?? ""),
     original: fix.original == null ? null : String(fix.original)
-  })).sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+  }));
+
+  const sameIgnoringIndent = (left, right) => left.length === right.length
+    && left.every((line, index) => line.trim() === right[index].trim());
+  const indentation = (line) => line.match(/^\s*/)?.[0] || "";
+  const reindentReplacement = (replacement, fromIndent, toIndent) => replacement.split(/\r?\n/).map((line) => {
+    if (!line.trim()) return line;
+    return `${toIndent}${line.startsWith(fromIndent) ? line.slice(fromIndent.length) : line.trimStart()}`;
+  }).join("\n");
+
+  const resolved = requested.map((fix) => {
+    if (!Number.isInteger(fix.startLine) || !Number.isInteger(fix.endLine) || fix.startLine < 1 || fix.endLine < fix.startLine) {
+      throw new Error(`Некорректный диапазон строк ${filePath}:${fix.startLine}-${fix.endLine}`);
+    }
+    if (fix.original === null) return fix;
+    const expected = fix.original.replace(/\r\n/g, "\n").split("\n");
+    const expectedLength = expected.length;
+    const atRequestedLine = lines.slice(fix.startLine - 1, fix.startLine - 1 + expectedLength);
+    if (atRequestedLine.join("\n") === expected.join("\n")) {
+      return { ...fix, endLine: fix.startLine + expectedLength - 1 };
+    }
+
+    const exactMatches = [];
+    const whitespaceMatches = [];
+    for (let index = 0; index <= lines.length - expectedLength; index += 1) {
+      const candidate = lines.slice(index, index + expectedLength);
+      if (candidate.join("\n") === expected.join("\n")) exactMatches.push(index + 1);
+      else if (sameIgnoringIndent(candidate, expected)) whitespaceMatches.push(index + 1);
+    }
+    const match = exactMatches.length === 1
+      ? { line: exactMatches[0], indentationOnly: false }
+      : exactMatches.length === 0 && sameIgnoringIndent(atRequestedLine, expected)
+        ? { line: fix.startLine, indentationOnly: true }
+        : exactMatches.length === 0 && whitespaceMatches.length === 1
+          ? { line: whitespaceMatches[0], indentationOnly: true }
+          : null;
+    if (!match) {
+      throw fixConflict(filePath, fix.startLine, `${filePath}:${fix.startLine} изменился после анализа, а безопасное новое положение не найдено.`);
+    }
+
+    const actual = lines.slice(match.line - 1, match.line - 1 + expectedLength);
+    const replacement = match.indentationOnly
+      ? reindentReplacement(fix.replacement, indentation(expected.find((line) => line.trim()) || ""), indentation(actual.find((line) => line.trim()) || ""))
+      : fix.replacement;
+    return {
+      ...fix,
+      startLine: match.line,
+      endLine: match.line + expectedLength - 1,
+      original: actual.join("\n"),
+      replacement
+    };
+  });
+
+  const ordered = resolved.sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
 
   let previousEnd = 0;
   for (const fix of ordered) {
-    if (!Number.isInteger(fix.startLine) || !Number.isInteger(fix.endLine) || fix.startLine < 1 || fix.endLine < fix.startLine || fix.endLine > lines.length) {
+    if (fix.endLine > lines.length) {
       throw new Error(`Некорректный диапазон строк ${filePath}:${fix.startLine}-${fix.endLine}`);
     }
     if (fix.startLine <= previousEnd) throw new Error(`Исправления в ${filePath} пересекаются на строке ${fix.startLine}`);
@@ -135,7 +219,7 @@ export function applyLineFixes(content, fixes, filePath = "file") {
     if (fix.original !== null) {
       const current = lines.slice(fix.startLine - 1, fix.endLine).join("\n");
       if (current !== fix.original.replace(/\r\n/g, "\n")) {
-        throw new Error(`${filePath}:${fix.startLine} изменился после анализа. Обновите MR и проверьте исправление заново.`);
+        throw fixConflict(filePath, fix.startLine, `${filePath}:${fix.startLine} изменился после анализа.`);
       }
     }
   }
@@ -176,7 +260,7 @@ export async function createFixCommit(session, rawFixes, message, config) {
   const projectId = session.mr.sourceProjectId;
   if (!projectId) throw new Error("GitLab не вернул source_project_id для этого MR");
   const base = `${apiBase(gitlabUrl)}/projects/${encodeURIComponent(projectId)}`;
-  const ref = session.mr.diffRefs?.head_sha || session.mr.sourceBranch;
+  const ref = editableRef(session);
   const actions = [];
   for (const [filePath, fixes] of grouped) {
     const { payload } = await gitlabFetch(`${base}/repository/files/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(ref)}`, config.gitlabToken);

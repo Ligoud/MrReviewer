@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyLineFixes, createFixCommit, loadMergeRequest, parseMrReference, publishReview } from "../src/gitlab.js";
+import { applyLineFixes, createFixCommit, loadMergeRequest, loadReviewFileContent, parseMrReference, publishReview } from "../src/gitlab.js";
 
 const config = { gitlabUrl: "https://gitlab.corp", gitlabProject: "team/app" };
 
@@ -81,11 +81,40 @@ test("publishes both old and new positions for an unchanged context line", async
     };
     const result = await publishReview(session, [{
       path: "src/app.ts", oldPath: "src/app.ts", newPath: "src/app.ts",
-      line: 12, oldLine: 10, newLine: 12, side: "both", body: "Context comment"
+      line: 12, oldLine: 10, newLine: 12, side: "both", body: "Context comment",
+      suggestion: "replacement();"
     }], false, { gitlabToken: "test-token" });
     assert.equal(result[0].ok, true);
     assert.equal(sent.position.old_line, 10);
     assert.equal(sent.position.new_line, 12);
+    assert.match(sent.body, /```suggestion\nreplacement\(\);\n```/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("loads the complete editable file at the analyzed MR head", async () => {
+  const originalFetch = global.fetch;
+  let requestedUrl = "";
+  global.fetch = async (url) => {
+    requestedUrl = String(url);
+    return new Response(JSON.stringify({
+      encoding: "base64",
+      content: Buffer.from("one\ntwo\nthree\n").toString("base64"),
+      last_commit_id: "file-head"
+    }), { status: 200 });
+  };
+  try {
+    const session = {
+      demo: false,
+      connection: { gitlabUrl: "https://gitlab.corp" },
+      mr: { sourceProjectId: 7, sourceBranch: "feature", diffRefs: { head_sha: "mr-head" } },
+      files: [{ path: "src/a.ts", newPath: "src/a.ts", deleted: false }]
+    };
+    const file = await loadReviewFileContent(session, "src/a.ts", { gitlabToken: "token" });
+    assert.equal(file.content, "one\ntwo\nthree\n");
+    assert.equal(file.lastCommitId, "file-head");
+    assert.match(requestedUrl, /repository\/files\/src%2Fa\.ts\?ref=mr-head/);
   } finally {
     global.fetch = originalFetch;
   }
@@ -106,6 +135,31 @@ test("rejects stale and overlapping fixes", () => {
     { startLine: 1, endLine: 2, replacement: "x" },
     { startLine: 2, endLine: 3, replacement: "y" }
   ], "a.ts"), /пересекаются/);
+});
+
+test("safely reanchors a fix when lines moved after analysis", () => {
+  const result = applyLineFixes("new header\na\nb\nc\n", [
+    { startLine: 2, endLine: 2, original: "b", replacement: "B" }
+  ], "a.ts");
+  assert.equal(result, "new header\na\nB\nc\n");
+});
+
+test("accepts an AI fix that differs only by indentation and preserves that indentation", () => {
+  const result = applyLineFixes("function x() {\n  return oldValue\n}\n", [
+    { startLine: 2, original: "return oldValue", replacement: "return newValue" }
+  ], "a.ts");
+  assert.equal(result, "function x() {\n  return newValue\n}\n");
+});
+
+test("does not guess when stale source text has multiple possible locations", () => {
+  let error;
+  try {
+    applyLineFixes("same\nx\nsame\n", [{ startLine: 2, original: "same", replacement: "changed" }], "a.ts");
+  } catch (caught) { error = caught; }
+  assert.match(error?.message || "", /безопасное новое положение не найдено/);
+  assert.equal(error.code, "FIX_CONFLICT");
+  assert.equal(error.path, "a.ts");
+  assert.equal(error.line, 2);
 });
 
 test("creates one GitLab commit with updates grouped by file", async () => {
